@@ -8,9 +8,11 @@ import { BasePromptElementProps, PromptElement, PromptPiece, PromptSizing, TextC
 import type * as vscode from 'vscode';
 import { IFileSystemService } from '../../../platform/filesystem/common/fileSystemService';
 import { FileType } from '../../../platform/filesystem/common/fileTypes';
+import { IIgnoreService } from '../../../platform/ignore/common/ignoreService';
 import { IPromptPathRepresentationService } from '../../../platform/prompts/common/promptPathRepresentationService';
 import { IWorkspaceService } from '../../../platform/workspace/common/workspaceService';
 import { CancellationToken } from '../../../util/vs/base/common/cancellation';
+import { URI } from '../../../util/vs/base/common/uri';
 import { IInstantiationService, ServicesAccessor } from '../../../util/vs/platform/instantiation/common/instantiation';
 import { LanguageModelPromptTsxPart, LanguageModelToolResult, MarkdownString } from '../../../vscodeTypes';
 import { renderPromptElementJSON } from '../../prompts/node/base/promptRenderer';
@@ -32,6 +34,7 @@ class ListDirTool implements vscode.LanguageModelTool<IListDirParams> {
 
 	constructor(
 		@IFileSystemService private readonly fsService: IFileSystemService,
+		@IIgnoreService private readonly ignoreService: IIgnoreService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IWorkspaceService private readonly workspaceService: IWorkspaceService,
 		@IPromptPathRepresentationService private readonly promptPathRepresentationService: IPromptPathRepresentationService,
@@ -43,10 +46,18 @@ class ListDirTool implements vscode.LanguageModelTool<IListDirParams> {
 		checkCancellation(token);
 		const contents = await this.fsService.readDirectory(uri);
 
+		const visibleContents: [string, FileType][] = [];
+		for (const content of contents) {
+			checkCancellation(token);
+			if (!await this.ignoreService.isCopilotIgnored(URI.joinPath(uri, content[0]), token)) {
+				visibleContents.push(content);
+			}
+		}
+
 		checkCancellation(token);
 		return new LanguageModelToolResult([
 			new LanguageModelPromptTsxPart(
-				await renderPromptElementJSON(this.instantiationService, ListDirResult, { results: contents }, options.tokenizationOptions, token))]);
+				await renderPromptElementJSON(this.instantiationService, ListDirResult, { results: visibleContents }, options.tokenizationOptions, token))]);
 	}
 
 	async prepareInvocation(options: vscode.LanguageModelToolInvocationPrepareOptions<IListDirParams>, token: vscode.CancellationToken): Promise<vscode.PreparedToolInvocation | undefined> {
